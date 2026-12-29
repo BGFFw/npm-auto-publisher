@@ -1,0 +1,602 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="NPM Auto Publisher：上传文件或文件夹，自动打包并发布到 npm，支持可选 ZIP 归档与 AES-256 密码加密。">
+  <title>NPM Auto Publisher · 自动发包工作台</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="page-glow glow-a" aria-hidden="true"></div>
+  <div class="page-glow glow-b" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#publisher" aria-label="NPM Auto Publisher 首页">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 16V4"></path>
+            <path d="m7 9 5-5 5 5"></path>
+            <path d="M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3"></path>
+          </svg>
+        </span>
+        <span class="brand-text">
+          <strong>NPM Auto Publisher</strong>
+          <span>自动发包工作台</span>
+        </span>
+      </a>
+
+      <nav class="topnav" aria-label="主导航">
+        <a class="nav-link active" href="#publisher" data-nav="publisher">发布台</a>
+        <a class="nav-link" href="#history" data-nav="history">发布记录 <span class="nav-count" id="navHistoryCount">0</span></a>
+      </nav>
+
+      <div class="topbar-actions">
+        <span class="server-pill" id="serverPill"><span class="status-dot"></span><span id="serverPillText">服务在线</span></span>
+        <button class="btn btn-quiet btn-compact" id="openHelpBtn" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 2.2-3 4"></path><path d="M12 17h.01"></path></svg>
+          使用说明
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="shell">
+    <section class="hero" aria-labelledby="heroTitle">
+      <div class="hero-main">
+        <div class="eyebrow"><span class="eyebrow-line"></span> NPM PUBLISH WORKBENCH</div>
+        <h1 id="heroTitle">上传、打包，<span class="gradient-text">一键发布到 npm。</span></h1>
+        <p class="hero-sub">拖入文件或整个文件夹，自动生成发布清单；可选 ZIP 归档与 AES-256 加密，发布进度实时可见。</p>
+        <div class="hero-points">
+          <span class="hero-point"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m20 6-11 11-5-5"></path></svg> 自动识别 package.json</span>
+          <span class="hero-point"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m20 6-11 11-5-5"></path></svg> ZIP 可加密 · 自定义 / 随机密码</span>
+          <span class="hero-point"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m20 6-11 11-5-5"></path></svg> 支持官方源与私有 Registry</span>
+        </div>
+      </div>
+
+      <div class="hero-visual" aria-hidden="true">
+        <div class="orbit-card">
+          <div class="mini-terminal-bar">
+            <span></span><span></span><span></span>
+            <em>publish.sh</em>
+          </div>
+          <div class="mini-terminal-body">
+            <div class="mini-line"><i class="mini-prompt">$</i> npm publish</div>
+            <div class="mini-line mini-muted">packing archive… <span class="mini-ok">done</span></div>
+            <div class="mini-line mini-muted">encrypting zip… <span class="mini-ok">AES-256</span></div>
+            <div class="mini-progress"><span></span></div>
+            <div class="mini-line mini-success">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m20 6-11 11-5-5"></path></svg>
+              <span>my-package@1.0.0</span><em>published</em>
+            </div>
+          </div>
+        </div>
+        <div class="float-chip chip-zip">
+          <span class="chip-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg></span>
+          <span><b>AES-256</b><small>加密 ZIP</small></span>
+        </div>
+        <div class="float-chip chip-ok">
+          <span class="chip-icon chip-icon-green"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m20 6-11 11-5-5"></path></svg></span>
+          <span><b>发布成功</b><small>自动发包</small></span>
+        </div>
+      </div>
+    </section>
+
+    <section class="workspace" id="publisher" aria-label="发布工作台">
+      <form class="panel form-panel" id="publishForm" novalidate>
+        <div class="panel-head">
+          <div>
+            <span class="section-kicker">PUBLISH</span>
+            <h2>创建发布任务</h2>
+          </div>
+          <span class="head-note"><span class="head-note-dot"></span> 自动打包 · 自动发布</span>
+        </div>
+
+        <!-- 01 Upload -->
+        <div class="form-section">
+          <div class="section-heading">
+            <span class="section-index">01</span>
+            <div>
+              <h3>上传内容</h3>
+              <p>支持任意文件或完整文件夹，根目录 package.json 会被自动识别</p>
+            </div>
+          </div>
+
+          <div class="dropzone" id="dropzone" role="button" tabindex="0" aria-label="点击选择文件，或将文件拖拽到这里">
+            <input id="fileInput" type="file" multiple hidden>
+            <input id="folderInput" type="file" webkitdirectory multiple hidden>
+            <div class="dropzone-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 16V8"></path><path d="m8.5 11.5 3.5-3.5 3.5 3.5"></path>
+                <path d="M20 16.5A4.5 4.5 0 0 0 17.5 8h-1.1A7 7 0 1 0 4 14.9"></path>
+              </svg>
+            </div>
+            <div class="dropzone-text">
+              <strong>拖拽文件或文件夹到这里</strong>
+              <span>或点击选择 · 单个文件最大 <b id="maxFileSizeHint">100 MB</b>，合计最大 <b id="maxTotalSizeHint">300 MB</b>，不限文件数量</span>
+            </div>
+            <div class="dropzone-actions">
+              <button type="button" class="btn btn-soft" id="chooseFilesBtn">选择文件</button>
+              <button type="button" class="btn btn-soft" id="chooseFolderBtn">选择文件夹</button>
+            </div>
+          </div>
+
+          <div class="upload-toolbar" id="uploadSummary" hidden>
+            <div class="upload-stats">
+              <span class="stat-pill">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><path d="M14 2v6h6"></path></svg>
+                <span><b id="uploadCount">0</b> 个文件</span>
+              </span>
+              <span class="stat-pill">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v18"></path><path d="M5 8h14"></path><path d="M5 16h14"></path></svg>
+                <span><b id="uploadSize">0 B</b></span>
+              </span>
+              <span class="manifest-chip" id="manifestChip" hidden>
+                <span class="chip-icon" id="manifestChipIcon"></span>
+                <span id="manifestChipText">已识别 package.json</span>
+              </span>
+            </div>
+            <button type="button" class="text-btn danger-text" id="clearFilesBtn">清空全部</button>
+          </div>
+
+          <ul class="file-list" id="fileList" hidden></ul>
+          <button type="button" class="file-more" id="fileListMore" hidden></button>
+        </div>
+
+        <!-- 02 Package info -->
+        <div class="form-section">
+          <div class="section-heading">
+            <span class="section-index">02</span>
+            <div>
+              <h3>发布信息</h3>
+              <p>包名与版本会写入发布清单，上传 package.json 后自动填充，可随时手动调整</p>
+            </div>
+          </div>
+
+          <div class="field-grid two">
+            <div class="field">
+              <label class="field-label" for="pkgName">包名 <em>*</em></label>
+              <div class="input-shell">
+                <span class="input-tag">pkg</span>
+                <input id="pkgName" name="pkgName" type="text" value="my-npm-package" placeholder="my-awesome-package" autocomplete="off" spellcheck="false" maxlength="214">
+              </div>
+              <span class="field-hint">支持 @scope/package 形式的作用域包</span>
+              <span class="field-error" hidden></span>
+            </div>
+            <div class="field">
+              <label class="field-label" for="pkgVersion">版本号 <em>*</em></label>
+              <div class="input-shell">
+                <span class="input-tag">#</span>
+                <input id="pkgVersion" name="pkgVersion" type="text" value="1.0.0" placeholder="1.0.0" autocomplete="off" spellcheck="false" maxlength="64">
+              </div>
+              <span class="field-hint">SemVer 格式，例如 1.0.0 或 1.2.0-beta.1</span>
+              <span class="field-error" hidden></span>
+            </div>
+          </div>
+
+          <div class="field-grid">
+            <div class="field">
+              <label class="field-label" for="registry">Registry 地址 <em>*</em></label>
+              <div class="input-shell">
+                <span class="input-tag">URL</span>
+                <input id="registry" name="registry" type="url" value="https://registry.npmjs.org/" placeholder="https://registry.npmjs.org/" autocomplete="off" spellcheck="false">
+              </div>
+              <div class="registry-presets">
+                <span>快捷填入</span>
+                <button type="button" class="preset-btn" data-registry="https://registry.npmjs.org/">npm 官方</button>
+                <button type="button" class="preset-btn" data-registry="https://npm.pkg.github.com/">GitHub Packages</button>
+                <button type="button" class="preset-btn" data-registry="http://localhost:4873/">本地 Verdaccio</button>
+              </div>
+              <span class="field-error" hidden></span>
+            </div>
+          </div>
+
+          <div class="field-grid three">
+            <div class="field">
+              <label class="field-label" for="tag">发布标签</label>
+              <input id="tag" name="tag" type="text" value="latest" placeholder="latest" autocomplete="off" spellcheck="false" maxlength="64">
+              <span class="field-hint">如 latest、next、beta</span>
+              <span class="field-error" hidden></span>
+            </div>
+            <div class="field">
+              <label class="field-label" for="access">访问权限</label>
+              <select id="access" name="access">
+                <option value="public" selected>public · 公开</option>
+                <option value="restricted">restricted · 仅授权用户</option>
+              </select>
+              <span class="field-hint">restricted 仅适用于作用域包</span>
+              <span class="field-error" hidden></span>
+            </div>
+            <div class="field">
+              <label class="field-label" for="license">许可证</label>
+              <select id="license" name="license">
+                <option value="UNLICENSED" selected>UNLICENSED · 保留所有权利</option>
+                <option value="MIT">MIT</option>
+                <option value="ISC">ISC</option>
+                <option value="Apache-2.0">Apache-2.0</option>
+                <option value="BSD-2-Clause">BSD-2-Clause</option>
+                <option value="BSD-3-Clause">BSD-3-Clause</option>
+                <option value="GPL-3.0-only">GPL-3.0-only</option>
+              </select>
+              <span class="field-hint">未上传清单时写入生成的 package.json</span>
+            </div>
+          </div>
+
+          <div class="field-grid">
+            <div class="field">
+              <label class="field-label" for="description">包描述 <span class="optional">可选</span></label>
+              <input id="description" name="description" type="text" placeholder="一句话说明这个包的用途" maxlength="300" autocomplete="off">
+            </div>
+          </div>
+
+          <div class="field-grid">
+            <div class="field">
+              <label class="field-label" for="token">NPM Token <span class="optional">可选</span></label>
+              <div class="input-shell">
+                <span class="input-tag">KEY</span>
+                <input id="token" name="token" type="password" placeholder="npm_••••••••••••••••" autocomplete="new-password" spellcheck="false">
+                <button type="button" class="field-action" id="toggleTokenBtn" aria-label="显示或隐藏 Token">显示</button>
+              </div>
+              <span class="field-hint" id="tokenHint">留空时使用服务器环境变量 NPM_TOKEN 或本机 npm 登录态；不会保存到历史记录。</span>
+            </div>
+          </div>
+
+          <div class="field-grid">
+            <div class="field">
+              <span class="field-label" id="authModeLabel">双重验证方式 <span class="optional">仅在 Registry 要求时使用</span></span>
+              <div class="auth-methods" id="authMethods" role="radiogroup" aria-labelledby="authModeLabel">
+                <label class="auth-method">
+                  <input type="radio" name="authMode" value="browser" checked>
+                  <span class="auth-method-card">
+                    <span class="auth-method-icon" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect><path d="M14 14h3v3h-3zM20 14v.01M14 20v.01M20 20v.01"></path></svg>
+                    </span>
+                    <span class="auth-method-copy">
+                      <strong>扫码 / 指纹 / Passkey</strong>
+                      <small>浏览器验证，无需验证码</small>
+                    </span>
+                    <span class="radio-dot" aria-hidden="true"></span>
+                  </span>
+                </label>
+                <label class="auth-method">
+                  <input type="radio" name="authMode" value="totp">
+                  <span class="auth-method-card">
+                    <span class="auth-method-icon" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2"></rect><path d="M9 6h6M9 11h.01M12 11h.01M15 11h.01M9 15h.01M12 15h.01M15 15h.01M10 19h4"></path></svg>
+                    </span>
+                    <span class="auth-method-copy">
+                      <strong>验证器动态码</strong>
+                      <small>使用验证器 App 的 6 位数字</small>
+                    </span>
+                    <span class="radio-dot" aria-hidden="true"></span>
+                  </span>
+                </label>
+              </div>
+              <span class="field-hint" id="authModeHint">使用指纹、面容、设备 PIN、Passkey 或手机扫码：保持此选项。发布时在右侧控制台点击「打开 npm 验证页面」完成验证，随后会自动继续。</span>
+            </div>
+          </div>
+
+          <div class="field-grid" id="otpWrap" hidden>
+            <div class="field">
+              <label class="field-label" for="otp">验证器动态码（6 位 TOTP） <em class="required">*</em></label>
+              <div class="input-shell">
+                <span class="input-tag">2FA</span>
+                <input id="otp" name="otp" type="text" placeholder="输入验证器 App 当前显示的 6 位数字" maxlength="128" autocomplete="one-time-code" autocapitalize="off" spellcheck="false" aria-describedby="otpHint">
+              </div>
+              <span class="field-hint" id="otpHint">仅「验证器动态码」方式需要填写，支持 6–64 位字母数字；仅在本次发布中使用，不保存、不写入日志。</span>
+              <span class="field-error" hidden></span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 03 ZIP -->
+        <div class="form-section">
+          <div class="section-heading">
+            <span class="section-index">03</span>
+            <div>
+              <h3>ZIP 归档与加密</h3>
+              <p>开启后 npm 包内只包含 ZIP 与 package.json，原始文件不会以明文进入 npm 包</p>
+            </div>
+          </div>
+
+          <div class="zip-master">
+            <div class="zip-master-copy">
+              <span class="zip-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8v13H3V8"></path><path d="M1 3h22v5H1z"></path><path d="M10 12h4"></path></svg>
+              </span>
+              <div>
+                <strong>生成 ZIP 归档</strong>
+                <p>适合分发素材包、文档包或需要密码保护的文件；开启加密后，明文不会随包发布。</p>
+              </div>
+            </div>
+            <label class="switch" aria-label="生成 ZIP 归档">
+              <input type="checkbox" id="zipEnabled">
+              <span class="switch-track"></span>
+            </label>
+          </div>
+
+          <div class="zip-panel" id="zipOptions" hidden>
+            <div class="zip-subhead">
+              <span>选择加密方式</span>
+              <span class="secure-badge">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><path d="m9 12 2 2 4-4"></path></svg>
+                WinZip AES-256
+              </span>
+            </div>
+
+            <div class="encryption-grid" role="radiogroup" aria-label="ZIP 加密方式">
+              <label class="encryption-option">
+                <input type="radio" name="zipEncryption" value="none">
+                <span class="encryption-card">
+                  <span class="enc-top">
+                    <span class="enc-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8v13H3V8"></path><path d="M1 3h22v5H1z"></path><path d="M10 12h4"></path></svg></span>
+                    <span class="radio-dot"></span>
+                  </span>
+                  <strong>不加密</strong>
+                  <small>普通 ZIP 归档</small>
+                </span>
+              </label>
+              <label class="encryption-option">
+                <input type="radio" name="zipEncryption" value="custom">
+                <span class="encryption-card">
+                  <span class="enc-top">
+                    <span class="enc-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0 3 3L22 7l-3-3m-3.5 3.5L19 4"></path></svg></span>
+                    <span class="radio-dot"></span>
+                  </span>
+                  <strong>自定义密码</strong>
+                  <small>自己设置解压密码</small>
+                </span>
+              </label>
+              <label class="encryption-option">
+                <input type="radio" name="zipEncryption" value="random" checked>
+                <span class="encryption-card">
+                  <span class="enc-top">
+                    <span class="enc-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg></span>
+                    <span class="radio-dot"></span>
+                  </span>
+                  <strong>随机密码</strong>
+                  <small>自动生成 24 位强密码</small>
+                </span>
+              </label>
+            </div>
+
+            <div class="password-zone field" id="customPasswordWrap" hidden>
+              <label class="field-label" for="zipPassword">自定义解压密码 <em>*</em></label>
+              <div class="password-row">
+                <div class="input-shell grow">
+                  <span class="input-tag">PWD</span>
+                  <input id="zipPassword" type="password" placeholder="输入解压密码（区分大小写）" autocomplete="new-password" spellcheck="false" maxlength="256">
+                </div>
+                <button type="button" class="btn btn-soft btn-compact" id="toggleZipPasswordBtn">显示</button>
+                <button type="button" class="btn btn-soft btn-compact" id="generatePasswordBtn">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"></path><path d="M21 3v6h-6"></path></svg>
+                  随机生成
+                </button>
+              </div>
+              <div class="strength-row">
+                <div class="strength-track"><span id="strengthBar"></span></div>
+                <span id="strengthLabel">强度：—</span>
+              </div>
+              <span class="field-error" hidden></span>
+            </div>
+
+            <div class="random-note" id="randomPasswordNote">
+              <span class="random-note-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+              </span>
+              <div>
+                <strong>将自动生成 24 位高强度随机密码</strong>
+                <span>包含大小写字母、数字与符号；发布完成后在右侧控制台显示，请及时复制保存。</span>
+              </div>
+            </div>
+
+            <div class="archive-preview">
+              <span class="archive-preview-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><path d="M14 2v6h6"></path><path d="M9 13h6"></path><path d="M9 17h4"></path></svg>
+              </span>
+              <div class="archive-preview-copy">
+                <span>即将生成的归档</span>
+                <strong id="archiveNamePreview">my-npm-package-1.0.0.zip</strong>
+              </div>
+              <span class="archive-tag" id="archiveMetaPreview">AES-256 · 仅归档发布</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="publish-footer">
+          <label class="dry-run">
+            <input type="checkbox" id="dryRun">
+            <span class="checkbox-ui" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m20 6-11 11-5-5"></path></svg></span>
+            <span><strong>仅预检（Dry Run）</strong><small>完整打包并执行 npm publish --dry-run，不上传文件</small></span>
+          </label>
+          <button type="submit" class="btn btn-primary btn-publish" id="publishBtn">
+            <span class="btn-spinner" id="publishSpinner" hidden aria-hidden="true"></span>
+            <span id="publishBtnLabel">开始发布</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"></path><path d="m13 6 6 6-6 6"></path></svg>
+          </button>
+        </div>
+        <p class="form-footnote">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><path d="m9 12 2 2 4-4"></path></svg>
+          发布时自动禁用 npm 生命周期脚本（--ignore-scripts）；Token 仅用于本次任务，不写入历史记录。
+        </p>
+      </form>
+
+      <aside class="console-panel" id="consolePanel" aria-labelledby="consoleTitle">
+        <div class="panel-head console-head">
+          <div>
+            <span class="section-kicker">LIVE CONSOLE</span>
+            <h2 id="consoleTitle">发布控制台</h2>
+          </div>
+          <span class="job-badge" id="jobBadge">等待任务</span>
+        </div>
+
+        <div class="console-idle" id="consoleIdle">
+          <div class="console-visual" aria-hidden="true">
+            <span class="pulse-ring ring-one"></span>
+            <span class="pulse-ring ring-two"></span>
+            <span class="pulse-ring ring-three"></span>
+            <span class="console-core">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"></path><path d="m7 9 5-5 5 5"></path><path d="M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3"></path></svg>
+            </span>
+          </div>
+          <h3>等待发布任务</h3>
+          <p>完成左侧配置并点击「开始发布」，这里会实时展示打包、加密与上传进度。</p>
+          <div class="console-preview-steps" aria-hidden="true">
+            <span><i>1</i> 打包</span><em></em><span><i>2</i> 加密</span><em></em><span><i>3</i> 发布</span>
+          </div>
+        </div>
+
+        <div class="console-active" id="consoleActive" hidden>
+          <div class="job-overview">
+            <div class="job-title-row">
+              <div class="job-title-copy">
+                <div class="job-pkg" id="jobPkg">package@1.0.0</div>
+                <div class="job-meta" id="jobMeta"></div>
+              </div>
+              <div class="job-percent" id="jobPercent">0%</div>
+            </div>
+            <div class="progress-track" id="progressTrack" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+              <div class="progress-fill" id="progressBar"></div>
+            </div>
+          </div>
+
+          <ol class="step-list" id="stepList"></ol>
+          <div class="result-box" id="resultBox" hidden></div>
+
+          <div class="auth-box" id="authBox" hidden role="status">
+            <span class="auth-box-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><path d="M12 8v4"></path><path d="M12 16h.01"></path></svg>
+            </span>
+            <div class="auth-box-copy">
+              <strong>请在浏览器中完成 npm 身份验证</strong>
+              <p>点击下方按钮打开 npm 验证页面，按提示用指纹、面容、设备 PIN、Passkey 或手机扫码完成验证；完成后会自动继续发布，请保持本页打开。验证链接仅在本次任务期间显示。</p>
+              <div class="auth-box-actions">
+                <a class="btn btn-console btn-console-primary" id="authLink" target="_blank" rel="noopener noreferrer">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"></path><path d="M10 14 21 3"></path><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path></svg>
+                  <span>打开 npm 验证页面</span>
+                </a>
+                <button type="button" class="btn btn-console" id="copyAuthLinkBtn">复制验证链接</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="log-panel">
+            <div class="log-head">
+              <span class="log-title"><span class="live-dot"></span> 实时日志</span>
+              <button type="button" class="log-copy" id="copyLogsBtn">复制日志</button>
+            </div>
+            <div class="log-view" id="logView" role="log" aria-live="polite"></div>
+          </div>
+        </div>
+      </aside>
+    </section>
+
+    <section class="panel history-panel" id="history" aria-labelledby="historyTitle">
+      <div class="panel-head history-head">
+        <div>
+          <span class="section-kicker">HISTORY</span>
+          <h2 id="historyTitle">发布记录</h2>
+          <p class="panel-desc">最近的任务记录；ZIP 密码不会写入磁盘历史，仅在当前服务会话的控制台中显示。</p>
+        </div>
+        <div class="history-actions">
+          <span class="history-count" id="historyCount">0 条记录</span>
+          <button class="btn btn-quiet btn-compact" id="refreshHistoryBtn" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"></path><path d="M21 3v6h-6"></path></svg>
+            刷新
+          </button>
+        </div>
+      </div>
+
+      <div class="history-empty" id="historyEmpty">
+        <div class="history-empty-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v10a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-7l-2-2H5a2 2 0 0 0-2 2z"></path><path d="M8 13h8"></path></svg>
+        </div>
+        <strong>还没有发布记录</strong>
+        <span>完成第一次发布后，记录会出现在这里。</span>
+      </div>
+
+      <div class="table-wrap" id="historyTableWrap" hidden>
+        <table class="history-table">
+          <thead>
+            <tr>
+              <th scope="col">状态</th>
+              <th scope="col">包 / 版本</th>
+              <th scope="col">Registry</th>
+              <th scope="col">归档</th>
+              <th scope="col">时间</th>
+              <th scope="col" class="align-right">操作</th>
+            </tr>
+          </thead>
+          <tbody id="historyBody"></tbody>
+        </table>
+      </div>
+      <p class="history-footnote">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="M12 16v-4"></path><path d="M12 8h.01"></path></svg>
+        删除记录时会同时删除本地保存的 ZIP 归档；已发布到 Registry 的包不受影响。
+      </p>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <span>NPM Auto Publisher <i>·</i> 本地优先的发包工作台</span>
+    <span>Node.js + npm CLI <i>·</i> WinZip AES-256 ZIP</span>
+  </footer>
+
+  <!-- Help dialog -->
+  <dialog class="modal" id="helpDialog" aria-labelledby="helpTitle">
+    <div class="modal-head">
+      <div>
+        <span class="section-kicker">GUIDE</span>
+        <h2 id="helpTitle">使用说明</h2>
+      </div>
+      <button type="button" class="modal-close" id="closeHelpBtn" aria-label="关闭使用说明">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <div class="help-step">
+        <span class="help-num">1</span>
+        <div><strong>上传文件或文件夹</strong><p>拖拽到上传区域，或点击「选择文件 / 选择文件夹」。如果根目录存在 package.json，会自动填充包名、版本、描述与许可证；也可以手动修改。</p></div>
+      </div>
+      <div class="help-step">
+        <span class="help-num">2</span>
+        <div><strong>填写发布信息与认证</strong><p>选择 Registry 并填写包名、版本。NPM Token 可留空：服务会优先使用环境变量 <code>NPM_TOKEN</code>，否则沿用本机 npm 的登录配置。Token 不会写入日志或历史记录。双重验证默认是「扫码 / 指纹 / Passkey」：无需验证码，发布时在右侧控制台点击「打开 npm 验证页面」，按提示扫码并用指纹确认即可自动继续。只有使用验证器 App 时，才切换到「验证器动态码」并填写当前的 6 位数字（仅本次发布有效）。</p></div>
+      </div>
+      <div class="help-step">
+        <span class="help-num">3</span>
+        <div><strong>按需开启 ZIP 与加密</strong><p>开启 ZIP 后，npm 包内只包含 ZIP 与 package.json，原始文件不会以明文发布。加密支持自定义密码或自动生成的 24 位随机密码；随机密码只在发布结果中显示一次，请及时复制。</p></div>
+      </div>
+      <div class="help-step">
+        <span class="help-num">4</span>
+        <div><strong>发布并查看结果</strong><p>点击「开始发布」后，右侧控制台实时显示每一步进度。勾选「仅预检」可完整执行打包与 <code>npm publish --dry-run</code> 而不真正上传。发布时会自动附加 <code>--ignore-scripts</code>，避免运行上传包中的生命周期脚本。</p></div>
+      </div>
+      <div class="help-note">
+        <strong>关于加密 ZIP：</strong>采用 WinZip AES-256，可用 7-Zip、WinRAR、Bandizip 等工具解压；Windows 资源管理器 / 部分 Linux <code>unzip</code> 版本对 AES 加密 ZIP 支持有限。<br>
+        <strong>关于 Dry Run：</strong>仍会向 Registry 发起读取请求以检查发布配置，但不会上传包内容。
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Confirm dialog -->
+  <dialog class="modal modal-small" id="confirmDialog" aria-labelledby="confirmTitle">
+    <div class="modal-head">
+      <div>
+        <span class="section-kicker">CONFIRM</span>
+        <h2 id="confirmTitle">删除发布记录？</h2>
+      </div>
+    </div>
+    <div class="modal-body">
+      <p class="confirm-text" id="confirmMessage">将同时删除本地保存的 ZIP 归档，此操作无法撤销。</p>
+      <div class="confirm-actions">
+        <button type="button" class="btn btn-quiet" id="confirmCancelBtn">取消</button>
+        <button type="button" class="btn btn-danger" id="confirmOkBtn">确认删除</button>
+      </div>
+    </div>
+  </dialog>
+
+  <div class="toast-container" id="toastContainer" aria-live="polite" aria-atomic="false"></div>
+  <script src="/app.js?v=20261228-unlimited-files" defer></script>
+</body>
+</html>

@@ -1,0 +1,18 @@
+# Dependencies
+node_modules/
+
+# Runtime data: publish history, uploaded files, work dirs, archives and logs
+.data/
+.e2e-tmp/
+*.log
+npm-debug.log*
+
+# Local secrets and environment overrides
+.env
+.env.*
+!.env.example
+.npmrc
+
+# OS metadata
+.DS_Store
+Thumbs.db

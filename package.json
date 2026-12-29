@@ -1,0 +1,29 @@
+{
+  "name": "npm-auto-publisher",
+  "version": "1.0.0",
+  "private": true,
+  "description": "带 Web 可视化界面的 npm 自动发包工具，支持可选 ZIP 归档与 AES-256 密码加密。",
+  "type": "module",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "start:env": "node --env-file=.env src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test --test-concurrency=1 \"test/*.test.js\""
+  },
+  "engines": {
+    "node": ">=20.17.0"
+  },
+  "dependencies": {
+    "archiver": "^7.0.1",
+    "archiver-zip-encrypted": "^2.0.0",
+    "cross-spawn": "^7.0.6",
+    "express": "^5.3.0",
+    "multer": "^2.5.0",
+    "semver": "^7.8.6",
+    "validate-npm-package-name": "^7.0.2"
+  },
+  "devDependencies": {
+    "@zip.js/zip.js": "^2.28.2"
+  }
+}
