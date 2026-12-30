@@ -3,7 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import spawn from 'cross-spawn';
+import { spawn } from 'cross-spawn';
 import { redactSecrets } from './validation.js';
 
 const MAX_CAPTURE = 4 * 1024 * 1024;
