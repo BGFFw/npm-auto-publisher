@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { NpmCommandError, friendlyNpmError } from '../src/lib/npmPublisher.js';
+import { NpmCommandError, extractPackInfo, friendlyNpmError, parseNpmJson } from '../src/lib/npmPublisher.js';
 
 function npmFailure(stderr) {
   return new NpmCommandError('npm publish failed', { stderr, code: 1 });
@@ -37,6 +37,28 @@ test('friendlyNpmError still reports real 403 responses as a permission problem'
   const message = friendlyNpmError(error);
   assert.match(message, /没有发布权限（403）/);
   assert.doesNotMatch(message, /404|E404/);
+});
+
+test('extractPackInfo accepts npm <= 11 array output', () => {
+  const output = JSON.stringify([{ id: 'demo@1.0.0', filename: 'demo-1.0.0.tgz', files: [{ path: 'package.json' }] }]);
+  const info = extractPackInfo(parseNpmJson(output));
+  assert.equal(info.id, 'demo@1.0.0');
+  assert.equal(info.files.length, 1);
+});
+
+test('extractPackInfo accepts npm 12+ object-keyed output', () => {
+  const output = JSON.stringify({
+    demo: { id: 'demo@1.0.0', filename: 'demo-1.0.0.tgz', files: [{ path: 'package.json' }] }
+  });
+  const info = extractPackInfo(parseNpmJson(output));
+  assert.equal(info.id, 'demo@1.0.0');
+  assert.equal(info.filename, 'demo-1.0.0.tgz');
+  assert.equal(info.files[0].path, 'package.json');
+});
+
+test('extractPackInfo returns null for malformed pack output', () => {
+  assert.equal(extractPackInfo(parseNpmJson('not json')), null);
+  assert.equal(extractPackInfo(parseNpmJson('{"demo":{"name":"demo"}}')), null);
 });
 
 test('friendlyNpmError points authenticator-code users to the renamed TOTP option', () => {

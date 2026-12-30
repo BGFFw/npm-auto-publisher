@@ -240,6 +240,19 @@ export function meaningfulNpmLines(text, limit = 30) {
     .slice(-limit);
 }
 
+export function extractPackInfo(parsed) {
+  const isPackInfo = (value) => Boolean(value) && typeof value === 'object' && Array.isArray(value.files);
+  // npm <= 11 returns an array of pack results: [{ id, files, ... }].
+  if (Array.isArray(parsed)) {
+    return parsed.find(isPackInfo) || null;
+  }
+  if (!isPackInfo(parsed) && parsed && typeof parsed === 'object') {
+    // npm 12+ returns an object keyed by package name: { "pkg-name": { id, files, ... } }.
+    return Object.values(parsed).find(isPackInfo) || null;
+  }
+  return isPackInfo(parsed) ? parsed : null;
+}
+
 export async function packDryRun({ packageDir, cacheDir, env, timeoutMs, secrets = [] }) {
   const args = ['pack', '--dry-run', '--json', '--ignore-scripts', '--cache', cacheDir];
   const result = await runNpm(args, { cwd: packageDir, env, timeoutMs, secrets });
@@ -247,8 +260,8 @@ export async function packDryRun({ packageDir, cacheDir, env, timeoutMs, secrets
     throw new NpmCommandError('npm pack 预检失败', result);
   }
   const parsed = parseNpmJson(result.stdout);
-  const info = Array.isArray(parsed) ? parsed[0] : parsed;
-  if (!info || typeof info !== 'object' || !Array.isArray(info.files)) {
+  const info = extractPackInfo(parsed);
+  if (!info) {
     throw new NpmCommandError('npm pack 预检输出无法解析', result);
   }
   return {
