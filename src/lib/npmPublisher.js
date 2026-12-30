@@ -274,6 +274,80 @@ export async function packDryRun({ packageDir, cacheDir, env, timeoutMs, secrets
   };
 }
 
+export async function waitForPublishedVersion({
+  registry,
+  name,
+  version,
+  token = '',
+  timeoutMs = 120_000,
+  intervalMs = 2_000,
+  fetchImpl = globalThis.fetch,
+  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  onAttempt = null
+}) {
+  const base = String(registry || '').endsWith('/') ? String(registry) : `${registry}/`;
+  const encodedName = name.startsWith('@') ? name.replace('/', '%2f') : encodeURIComponent(name);
+  const url = `${base}${encodedName}`;
+  const headers = { Accept: 'application/json', 'Cache-Control': 'no-cache' };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const deadline = Date.now() + Math.max(0, timeoutMs);
+  const started = Date.now();
+  let attempts = 0;
+  let lastStatus = null;
+  let lastError = '';
+
+  for (;;) {
+    attempts += 1;
+    lastStatus = null;
+    lastError = '';
+    try {
+      const remaining = Math.max(1000, deadline - Date.now());
+      const signal = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+        ? AbortSignal.timeout(Math.min(remaining, 15_000))
+        : undefined;
+      const response = await fetchImpl(url, { headers, cache: 'no-store', signal });
+      lastStatus = response.status;
+      if (response.ok) {
+        let doc = null;
+        try { doc = await response.json(); } catch { doc = null; }
+        const versions = doc && typeof doc === 'object' ? doc.versions : null;
+        if (versions && typeof versions === 'object' && Object.prototype.hasOwnProperty.call(versions, version)) {
+          return {
+            verified: true,
+            attempts,
+            status: response.status,
+            url,
+            elapsedMs: Date.now() - started,
+            version: versions[version]
+          };
+        }
+      } else {
+        try { await response.body?.cancel?.(); } catch { /* ignore */ }
+      }
+    } catch (error) {
+      lastError = error && error.message ? error.message : String(error);
+    }
+
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      return {
+        verified: false,
+        attempts,
+        status: lastStatus,
+        error: lastError,
+        url,
+        elapsedMs: Date.now() - started
+      };
+    }
+    if (typeof onAttempt === 'function') {
+      try {
+        onAttempt({ attempt: attempts, status: lastStatus, error: lastError, remainingMs: remaining });
+      } catch { /* progress callbacks must not abort verification */ }
+    }
+    await sleep(Math.min(Math.max(0, intervalMs), remaining));
+  }
+}
+
 export async function publishPackage({
   packageDir,
   registry,

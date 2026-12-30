@@ -41,6 +41,8 @@ export function loadConfig(env = process.env, overrides = {}) {
     maxTotalSizeMb: toNumber(overrides.maxTotalSizeMb ?? env.MAX_TOTAL_SIZE_MB, 300, { min: 1, max: 4096 }),
     publishTimeoutMs: toNumber(overrides.publishTimeoutMs ?? env.PUBLISH_TIMEOUT_MS, 180_000, { min: 1000, max: 1_800_000 }),
     packTimeoutMs: toNumber(overrides.packTimeoutMs ?? env.PACK_TIMEOUT_MS, 120_000, { min: 1000, max: 1_800_000 }),
+    verifyTimeoutMs: toNumber(overrides.verifyTimeoutMs ?? env.VERIFY_TIMEOUT_MS, 120_000, { min: 1000, max: 1_800_000 }),
+    verifyIntervalMs: toNumber(overrides.verifyIntervalMs ?? env.VERIFY_INTERVAL_MS, 2_000, { min: 100, max: 60_000 }),
     concurrency: toNumber(overrides.concurrency ?? env.PUBLISH_CONCURRENCY, 2, { min: 1, max: 8, integer: true }),
     historyLimit: toNumber(overrides.historyLimit ?? env.HISTORY_LIMIT, 50, { min: 1, max: 500, integer: true })
   };

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { NpmCommandError, extractPackInfo, friendlyNpmError, parseNpmJson } from '../src/lib/npmPublisher.js';
+import { NpmCommandError, extractPackInfo, friendlyNpmError, parseNpmJson, waitForPublishedVersion } from '../src/lib/npmPublisher.js';
 
 function npmFailure(stderr) {
   return new NpmCommandError('npm publish failed', { stderr, code: 1 });
@@ -59,6 +59,60 @@ test('extractPackInfo accepts npm 12+ object-keyed output', () => {
 test('extractPackInfo returns null for malformed pack output', () => {
   assert.equal(extractPackInfo(parseNpmJson('not json')), null);
   assert.equal(extractPackInfo(parseNpmJson('{"demo":{"name":"demo"}}')), null);
+});
+
+test('waitForPublishedVersion retries until the target version appears in the registry', async () => {
+  const calls = [];
+  const responses = [
+    new Response(JSON.stringify({ error: 'Not found' }), { status: 404 }),
+    new Response(JSON.stringify({ versions: { '0.0.0-stage': {} } }), { status: 200 }),
+    new Response(JSON.stringify({ versions: { '0.0.0-stage': {}, '1.0.0': { name: 'demo' } }, 'dist-tags': { latest: '1.0.0' } }), { status: 200 })
+  ];
+  const result = await waitForPublishedVersion({
+    registry: 'https://registry.example.com/',
+    name: '@scope/demo',
+    version: '1.0.0',
+    token: 'npm_secret',
+    timeoutMs: 1000,
+    intervalMs: 1,
+    fetchImpl: async (url, options) => {
+      calls.push({ url, options });
+      return responses.shift();
+    }
+  });
+  assert.equal(result.verified, true);
+  assert.equal(result.attempts, 3);
+  assert.equal(calls[0].url, 'https://registry.example.com/@scope%2fdemo');
+  assert.equal(calls[0].options.headers.Authorization, 'Bearer npm_secret');
+  assert.equal(calls.length, 3);
+});
+
+test('waitForPublishedVersion reports failure after the timeout when the version never appears', async () => {
+  const result = await waitForPublishedVersion({
+    registry: 'https://registry.example.com/',
+    name: 'demo',
+    version: '1.0.0',
+    timeoutMs: 40,
+    intervalMs: 5,
+    fetchImpl: async () => new Response(JSON.stringify({ versions: { '0.0.0-stage': {} } }), { status: 200 })
+  });
+  assert.equal(result.verified, false);
+  assert.equal(result.status, 200);
+  assert.ok(result.attempts >= 2);
+});
+
+test('waitForPublishedVersion keeps retrying network errors and reports the last one', async () => {
+  const result = await waitForPublishedVersion({
+    registry: 'https://registry.example.com/',
+    name: 'demo',
+    version: '1.0.0',
+    timeoutMs: 30,
+    intervalMs: 5,
+    fetchImpl: async () => { throw new Error('fetch failed'); }
+  });
+  assert.equal(result.verified, false);
+  assert.equal(result.status, null);
+  assert.match(result.error, /fetch failed/);
 });
 
 test('friendlyNpmError points authenticator-code users to the renamed TOTP option', () => {
