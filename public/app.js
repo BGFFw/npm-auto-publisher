@@ -8,6 +8,10 @@
   const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i;
   const INVALID_SEGMENT_CHARS = /[<>:"|?*\u0000-\u001f\u007f]/;
   const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$/;
+  const STORAGE_KEYS = {
+    token: 'nap.npmToken',
+    zipPassword: 'nap.zipPassword'
+  };
   const RANDOM_GROUPS = [
     'ABCDEFGHJKLMNPQRSTUVWXYZ',
     'abcdefghijkmnopqrstuvwxyz',
@@ -144,6 +148,28 @@
     }, ttl);
   }
 
+  function readStorage(key) {
+    try {
+      return window.localStorage.getItem(key) || '';
+    } catch {
+      return '';
+    }
+  }
+
+  function writeStorage(key, value) {
+    try {
+      if (value) window.localStorage.setItem(key, value);
+      else window.localStorage.removeItem(key);
+    } catch { /* storage may be unavailable (private mode / quota) */ }
+  }
+
+  function restoreStoredSecrets() {
+    const token = readStorage(STORAGE_KEYS.token);
+    if (token) els.token.value = token;
+    const zipPassword = readStorage(STORAGE_KEYS.zipPassword);
+    if (zipPassword) els.zipPassword.value = zipPassword;
+  }
+
   function legacyCopy(text) {
     try {
       const area = document.createElement('textarea');
@@ -208,7 +234,7 @@
       els.access.value = state.config.defaultAccess;
     }
     if (state.config.hasEnvToken) {
-      els.tokenHint.textContent = '已检测到服务器环境变量 NPM_TOKEN；此处留空将自动使用它。Token 不会保存到历史记录。';
+      els.tokenHint.textContent = '已检测到服务器环境变量 NPM_TOKEN；此处留空将自动使用它。已填写内容会保存在当前浏览器本地，不会写入历史记录或日志。';
     }
   }
 
@@ -1685,7 +1711,10 @@
       state.fieldsTouched.add('access');
       clearFieldError(els.access);
     });
-    els.token.addEventListener('input', () => clearFieldError(els.token));
+    els.token.addEventListener('input', () => {
+      clearFieldError(els.token);
+      writeStorage(STORAGE_KEYS.token, els.token.value.trim());
+    });
     els.otp.addEventListener('input', () => clearFieldError(els.otp));
     els.copyAuthLinkBtn.addEventListener('click', () => {
       const url = state.activeJob && state.activeJob.auth && state.activeJob.auth.state === 'pending'
@@ -1789,12 +1818,14 @@
     els.zipPassword.addEventListener('input', () => {
       clearFieldError(els.zipPassword);
       updateStrength();
+      writeStorage(STORAGE_KEYS.zipPassword, els.zipPassword.value);
     });
     els.toggleZipPasswordBtn.addEventListener('click', () => {
       setInputVisibility(els.zipPassword, els.toggleZipPasswordBtn, els.zipPassword.type === 'password', '解压密码');
     });
     els.generatePasswordBtn.addEventListener('click', () => {
       els.zipPassword.value = generateClientPassword(24);
+      writeStorage(STORAGE_KEYS.zipPassword, els.zipPassword.value);
       setInputVisibility(els.zipPassword, els.toggleZipPasswordBtn, true, '解压密码');
       clearFieldError(els.zipPassword);
       updateStrength();
@@ -1965,6 +1996,7 @@
 
   async function init() {
     bindEvents();
+    restoreStoredSecrets();
     updateAuthUI();
     updateZipUI();
     updateArchivePreview();

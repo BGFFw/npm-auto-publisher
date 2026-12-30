@@ -240,7 +240,7 @@
                 <input id="token" name="token" type="password" placeholder="npm_••••••••••••••••" autocomplete="new-password" spellcheck="false">
                 <button type="button" class="field-action" id="toggleTokenBtn" aria-label="显示或隐藏 Token">显示</button>
               </div>
-              <span class="field-hint" id="tokenHint">留空时使用服务器环境变量 NPM_TOKEN 或本机 npm 登录态；不会保存到历史记录。</span>
+              <span class="field-hint" id="tokenHint">留空时使用服务器环境变量 NPM_TOKEN 或本机 npm 登录态；输入后自动保存在当前浏览器本地（localStorage），不会写入历史记录或日志。</span>
             </div>
           </div>
 
@@ -380,6 +380,7 @@
                 <div class="strength-track"><span id="strengthBar"></span></div>
                 <span id="strengthLabel">强度：—</span>
               </div>
+              <span class="field-hint">修改后自动保存在当前浏览器本地（localStorage）；发布时仅用于本次任务，不写入历史记录或日志。</span>
               <span class="field-error" hidden></span>
             </div>
 
@@ -420,7 +421,7 @@
         </div>
         <p class="form-footnote">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><path d="m9 12 2 2 4-4"></path></svg>
-          发布时自动禁用 npm 生命周期脚本（--ignore-scripts）；Token 仅用于本次任务，不写入历史记录。
+          发布时自动禁用 npm 生命周期脚本（--ignore-scripts）；Token 仅用于本次任务，不写入服务端历史记录（仅保存在当前浏览器本地）。
         </p>
       </form>
 
@@ -628,7 +629,7 @@
       </div>
       <div class="help-step">
         <span class="help-num">2</span>
-        <div><strong>填写发布信息与认证</strong><p>选择 Registry 并填写包名、版本。NPM Token 可留空：服务会优先使用环境变量 <code>NPM_TOKEN</code>，否则沿用本机 npm 的登录配置。Token 不会写入日志或历史记录。双重验证默认是「扫码 / 指纹 / Passkey」：无需验证码，发布时在右侧控制台点击「打开 npm 验证页面」，按提示扫码并用指纹确认即可自动继续。只有使用验证器 App 时，才切换到「验证器动态码」并填写当前的 6 位数字（仅本次发布有效）。</p></div>
+        <div><strong>填写发布信息与认证</strong><p>选择 Registry 并填写包名、版本。NPM Token 可留空：服务会优先使用环境变量 <code>NPM_TOKEN</code>，否则沿用本机 npm 的登录配置。Token 不会写入日志或服务端历史记录；页面中填写的 Token 与自定义 ZIP 密码会保存在当前浏览器本地（localStorage），方便下次自动填充。双重验证默认是「扫码 / 指纹 / Passkey」：无需验证码，发布时在右侧控制台点击「打开 npm 验证页面」，按提示扫码并用指纹确认即可自动继续。只有使用验证器 App 时，才切换到「验证器动态码」并填写当前的 6 位数字（仅本次发布有效）。</p></div>
       </div>
       <div class="help-step">
         <span class="help-num">3</span>
