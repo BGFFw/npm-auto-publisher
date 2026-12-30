@@ -3,7 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import spawn from 'cross-spawn';
+import { spawn } from 'cross-spawn';
 import { redactSecrets } from './validation.js';
 
 const MAX_CAPTURE = 4 * 1024 * 1024;
@@ -240,6 +240,19 @@ export function meaningfulNpmLines(text, limit = 30) {
     .slice(-limit);
 }
 
+export function extractPackInfo(parsed) {
+  const isPackInfo = (value) => Boolean(value) && typeof value === 'object' && Array.isArray(value.files);
+  // npm <= 11 returns an array of pack results: [{ id, files, ... }].
+  if (Array.isArray(parsed)) {
+    return parsed.find(isPackInfo) || null;
+  }
+  if (!isPackInfo(parsed) && parsed && typeof parsed === 'object') {
+    // npm 12+ returns an object keyed by package name: { "pkg-name": { id, files, ... } }.
+    return Object.values(parsed).find(isPackInfo) || null;
+  }
+  return isPackInfo(parsed) ? parsed : null;
+}
+
 export async function packDryRun({ packageDir, cacheDir, env, timeoutMs, secrets = [] }) {
   const args = ['pack', '--dry-run', '--json', '--ignore-scripts', '--cache', cacheDir];
   const result = await runNpm(args, { cwd: packageDir, env, timeoutMs, secrets });
@@ -247,8 +260,8 @@ export async function packDryRun({ packageDir, cacheDir, env, timeoutMs, secrets
     throw new NpmCommandError('npm pack 预检失败', result);
   }
   const parsed = parseNpmJson(result.stdout);
-  const info = Array.isArray(parsed) ? parsed[0] : parsed;
-  if (!info || typeof info !== 'object' || !Array.isArray(info.files)) {
+  const info = extractPackInfo(parsed);
+  if (!info) {
     throw new NpmCommandError('npm pack 预检输出无法解析', result);
   }
   return {
@@ -259,6 +272,80 @@ export async function packDryRun({ packageDir, cacheDir, env, timeoutMs, secrets
     files: info.files,
     stderr: result.stderr
   };
+}
+
+export async function waitForPublishedVersion({
+  registry,
+  name,
+  version,
+  token = '',
+  timeoutMs = 120_000,
+  intervalMs = 2_000,
+  fetchImpl = globalThis.fetch,
+  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  onAttempt = null
+}) {
+  const base = String(registry || '').endsWith('/') ? String(registry) : `${registry}/`;
+  const encodedName = name.startsWith('@') ? name.replace('/', '%2f') : encodeURIComponent(name);
+  const url = `${base}${encodedName}`;
+  const headers = { Accept: 'application/json', 'Cache-Control': 'no-cache' };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const deadline = Date.now() + Math.max(0, timeoutMs);
+  const started = Date.now();
+  let attempts = 0;
+  let lastStatus = null;
+  let lastError = '';
+
+  for (;;) {
+    attempts += 1;
+    lastStatus = null;
+    lastError = '';
+    try {
+      const remaining = Math.max(1000, deadline - Date.now());
+      const signal = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+        ? AbortSignal.timeout(Math.min(remaining, 15_000))
+        : undefined;
+      const response = await fetchImpl(url, { headers, cache: 'no-store', signal });
+      lastStatus = response.status;
+      if (response.ok) {
+        let doc = null;
+        try { doc = await response.json(); } catch { doc = null; }
+        const versions = doc && typeof doc === 'object' ? doc.versions : null;
+        if (versions && typeof versions === 'object' && Object.prototype.hasOwnProperty.call(versions, version)) {
+          return {
+            verified: true,
+            attempts,
+            status: response.status,
+            url,
+            elapsedMs: Date.now() - started,
+            version: versions[version]
+          };
+        }
+      } else {
+        try { await response.body?.cancel?.(); } catch { /* ignore */ }
+      }
+    } catch (error) {
+      lastError = error && error.message ? error.message : String(error);
+    }
+
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      return {
+        verified: false,
+        attempts,
+        status: lastStatus,
+        error: lastError,
+        url,
+        elapsedMs: Date.now() - started
+      };
+    }
+    if (typeof onAttempt === 'function') {
+      try {
+        onAttempt({ attempt: attempts, status: lastStatus, error: lastError, remainingMs: remaining });
+      } catch { /* progress callbacks must not abort verification */ }
+    }
+    await sleep(Math.min(Math.max(0, intervalMs), remaining));
+  }
 }
 
 export async function publishPackage({
@@ -326,6 +413,57 @@ export async function publishPackage({
   };
 }
 
+export async function unpublishPackageCli({
+  cwd,
+  name,
+  registry,
+  npmrcPath = null,
+  cacheDir,
+  env,
+  timeoutMs,
+  secrets = [],
+  otp = '',
+  onAuth = null
+}) {
+  const otpCode = typeof otp === 'string' ? otp.trim() : '';
+  const allSecrets = otpCode ? [...secrets, otpCode] : secrets;
+  const args = [
+    'unpublish',
+    name,
+    '--force',
+    '--registry', registry,
+    '--cache', cacheDir
+  ];
+  if (npmrcPath) args.push('--userconfig', npmrcPath);
+  if (otpCode) args.push(`--otp=${otpCode}`);
+
+  let bridge = null;
+  if (!otpCode) {
+    const npmCli = resolveNpmCli();
+    if (npmCli && supportsBrowserAuthBridge(npmCli)) {
+      bridge = {
+        npmCli,
+        marker: `__NPM_PUBLISHER_AUTH_${crypto.randomBytes(12).toString('hex')}__`,
+        onAuth: typeof onAuth === 'function' ? onAuth : null
+      };
+    }
+  }
+
+  const result = await runNpm(args, {
+    cwd,
+    env,
+    timeoutMs,
+    secrets: allSecrets,
+    bridge
+  });
+  if (result.timedOut || result.code !== 0) {
+    const error = new NpmCommandError('npm unpublish 执行失败', result);
+    error.otpSubmitted = Boolean(otpCode);
+    throw error;
+  }
+  return { stdout: result.stdout, stderr: result.stderr };
+}
+
 export function extractNpmErrorLines(error) {
   if (!(error instanceof NpmCommandError)) return [];
   const lines = meaningfulNpmLines(error.stderr, 24);
@@ -341,6 +479,9 @@ export function friendlyNpmError(error) {
   }
   if (/npm auth bridge could not locate/.test(text)) {
     return '当前 npm CLI 版本与自动浏览器验证不兼容；请在「双重验证方式」中选择「验证器动态码」并填写当前动态码后重试，或升级 npm';
+  }
+  if (/Granular access tokens that bypass two-factor authentication may not perform this action/i.test(text)) {
+    return '当前 Token 开启了「绕过双重验证（bypass 2FA）」，npm 不允许用它删除包（unpublish）。请改用未开启 bypass 2FA 的 Token，再通过浏览器 Passkey 验证后重试';
   }
   if (/NPM_PUBLISHER_OTP_REQUIRED/.test(text)) {
     return error?.otpSubmitted

@@ -7,7 +7,17 @@ import { loadConfig } from './config.js';
 import { HttpError } from './lib/errors.js';
 import { JobManager } from './lib/jobManager.js';
 import { parseManifestBuffer } from './lib/manifest.js';
-import { buildPublishConfig, isUuid, sanitizeRelativePath } from './lib/validation.js';
+import { listAccountPackages } from './lib/packageAdmin.js';
+import { PackageDeleteManager } from './lib/packageDeleteManager.js';
+import {
+  buildPublishConfig,
+  isUuid,
+  sanitizeRelativePath,
+  validateOtp,
+  validatePackageName,
+  validateRegistry,
+  validateToken
+} from './lib/validation.js';
 
 const TERMINAL_STATUSES = new Set(['success', 'failed']);
 
@@ -28,6 +38,7 @@ function multerErrorMessage(error, config) {
 export function createApp(overrides = {}) {
   const config = loadConfig(process.env, overrides);
   const manager = new JobManager(config);
+  const deleteManager = new PackageDeleteManager(config);
   const app = express();
   app.disable('x-powered-by');
 
@@ -283,6 +294,44 @@ export function createApp(overrides = {}) {
     } catch (error) {
       next(error);
     }
+  });
+
+  app.post('/api/packages/list', async (req, res, next) => {
+    try {
+      const registry = validateRegistry(req.body?.registry || config.defaultRegistry);
+      const token = validateToken(req.body?.token) || validateToken(config.envToken);
+      const result = await listAccountPackages({ registry, token });
+      res.json(result);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post('/api/packages/delete', async (req, res, next) => {
+    try {
+      const registry = validateRegistry(req.body?.registry || config.defaultRegistry);
+      const token = validateToken(req.body?.token) || validateToken(config.envToken);
+      const name = validatePackageName(req.body?.name);
+      const otp = validateOtp(req.body?.otp);
+      const task = deleteManager.start({ registry, token, name, otp });
+      res.status(202).json({ taskId: task.id, task });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get('/api/packages/delete/:taskId', (req, res) => {
+    const { taskId } = req.params;
+    if (!isUuid(taskId)) {
+      res.status(404).json({ error: '删除任务不存在或已过期' });
+      return;
+    }
+    const task = deleteManager.get(taskId);
+    if (!task) {
+      res.status(404).json({ error: '删除任务不存在或已过期' });
+      return;
+    }
+    res.json({ task });
   });
 
   app.use('/api', (req, res) => {

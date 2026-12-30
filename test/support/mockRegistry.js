@@ -12,6 +12,9 @@ export async function startMockRegistry({ port = 0, host = '127.0.0.1' } = {}) {
   const state = {
     requests: [],
     publishes: [],
+    packages: new Map(),
+    deletes: [],
+    whoami: 'mock-user',
     puts: 0,
     gets: 0,
     failRules: [],
@@ -37,6 +40,9 @@ export async function startMockRegistry({ port = 0, host = '127.0.0.1' } = {}) {
   app.post('/__reset', (req, res) => {
     state.requests.length = 0;
     state.publishes.length = 0;
+    state.packages.clear();
+    state.deletes.length = 0;
+    state.whoami = 'mock-user';
     state.puts = 0;
     state.gets = 0;
     state.failRules.length = 0;
@@ -75,7 +81,80 @@ export async function startMockRegistry({ port = 0, host = '127.0.0.1' } = {}) {
         res.status(rule.status).json({ error: rule.message || 'Registry failure' });
         return;
       }
+      if (req.path === '/-/whoami') {
+        if (!authorization) {
+          res.status(401).json({ error: 'Unauthorized' });
+          return;
+        }
+        res.status(200).json({ username: state.whoami });
+        return;
+      }
+      if (req.path === '/-/v1/search') {
+        const objects = [...state.packages.values()].map((pkg) => {
+          const latest = pkg['dist-tags']?.latest || Object.keys(pkg.versions || {})[0] || '';
+          const doc = pkg.versions?.[latest] || {};
+          return {
+            package: {
+              name: pkg.name,
+              version: latest,
+              description: doc.description || '',
+              date: pkg.time?.modified || '',
+              publisher: { username: state.whoami },
+              maintainers: [{ username: state.whoami }]
+            }
+          };
+        });
+        res.status(200).json({ objects, total: objects.length });
+        return;
+      }
+      let rawPath = '';
+      try {
+        rawPath = decodeURIComponent(req.path.replace(/^\/+/, ''));
+      } catch {
+        rawPath = '';
+      }
+      const packument = state.packages.get(rawPath);
+      if (packument) {
+        res.status(200).json(packument);
+        return;
+      }
+      const slash = rawPath.lastIndexOf('/');
+      if (slash > 0) {
+        const pkgName = rawPath.slice(0, slash);
+        const version = rawPath.slice(slash + 1);
+        const entry = state.packages.get(pkgName);
+        if (entry?.versions?.[version]) {
+          res.status(200).json(entry.versions[version]);
+          return;
+        }
+      }
       res.status(404).json({ error: 'Not found' });
+      return;
+    }
+    if (req.method === 'DELETE') {
+      state.requests.push({ method: 'DELETE', url: req.originalUrl, authorization });
+      const rule = state.failRules.find((item) => item.method === 'DELETE' && item.match(req));
+      if (rule) {
+        res.status(rule.status).json({ error: rule.message || 'Registry failure' });
+        return;
+      }
+      const match = req.path.match(/^\/(.+)\/-rev\/([^/]+)$/);
+      if (!match) {
+        res.status(404).json({ error: 'Not found' });
+        return;
+      }
+      let pkgPath = match[1];
+      let rev = match[2];
+      try { pkgPath = decodeURIComponent(pkgPath); } catch { /* keep raw */ }
+      try { rev = decodeURIComponent(rev); } catch { /* keep raw */ }
+      const existing = state.packages.get(pkgPath);
+      if (!existing) {
+        res.status(404).json({ error: 'Not found' });
+        return;
+      }
+      state.packages.delete(pkgPath);
+      state.deletes.push({ name: pkgPath, rev, authorization });
+      res.status(200).json({ ok: true });
       return;
     }
     if (req.method !== 'PUT') {
@@ -142,6 +221,13 @@ export async function startMockRegistry({ port = 0, host = '127.0.0.1' } = {}) {
       otp: otpHeader,
       url: req.originalUrl
     });
+    const stored = state.packages.get(name) || { _id: name, name, 'dist-tags': {}, versions: {}, time: {} };
+    stored._rev = `mock-rev-${state.publishes.length}`;
+    for (const [ver, doc] of Object.entries(metadata.versions || {})) stored.versions[ver] = doc;
+    Object.assign(stored['dist-tags'], metadata['dist-tags'] || {});
+    const now = new Date().toISOString();
+    stored.time = { ...stored.time, modified: now, [version]: now };
+    state.packages.set(name, stored);
     res.status(201).json({ ok: true, id: name, rev: `mock-${state.publishes.length}` });
   });
 
@@ -162,6 +248,9 @@ export async function startMockRegistry({ port = 0, host = '127.0.0.1' } = {}) {
     reset() {
       state.requests.length = 0;
       state.publishes.length = 0;
+      state.packages.clear();
+      state.deletes.length = 0;
+      state.whoami = 'mock-user';
       state.puts = 0;
       state.gets = 0;
       state.failRules.length = 0;

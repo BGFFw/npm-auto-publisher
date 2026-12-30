@@ -8,6 +8,10 @@
   const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i;
   const INVALID_SEGMENT_CHARS = /[<>:"|?*\u0000-\u001f\u007f]/;
   const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$/;
+  const STORAGE_KEYS = {
+    token: 'nap.npmToken',
+    zipPassword: 'nap.zipPassword'
+  };
   const RANDOM_GROUPS = [
     'ABCDEFGHJKLMNPQRSTUVWXYZ',
     'abcdefghijkmnopqrstuvwxyz',
@@ -39,7 +43,11 @@
     'progressBar', 'stepList', 'resultBox', 'authBox', 'authLink', 'copyAuthLinkBtn', 'logView', 'copyLogsBtn', 'historyBody', 'historyEmpty',
     'historyTableWrap', 'historyCount', 'navHistoryCount', 'refreshHistoryBtn', 'openHelpBtn', 'helpDialog',
     'closeHelpBtn', 'confirmDialog', 'confirmTitle', 'confirmMessage', 'confirmCancelBtn', 'confirmOkBtn',
-    'toastContainer', 'serverPill', 'serverPillText', 'publisher', 'history'
+    'toastContainer', 'serverPill', 'serverPillText', 'publisher', 'history', 'packages',
+    'packagesCount', 'loadPackagesBtn', 'deleteSelectedPackagesBtn', 'packagesAccount',
+    'packagesEmpty', 'packagesTableWrap', 'packagesBody', 'packagesSelectAll',
+    'packageDeleteDialog', 'packageDeleteMessage', 'packageDeleteCancelBtn', 'packageDeleteOkBtn',
+    'packageDeleteOtp', 'packageAuthBox', 'packageAuthLink', 'copyPackageAuthLinkBtn'
   ];
   const els = {};
   for (const id of IDS) els[id] = $(id);
@@ -70,6 +78,13 @@
     historyReqSeq: 0,
     deleteTarget: null,
     deleting: false,
+    packages: [],
+    packagesUsername: '',
+    packagesLoaded: false,
+    packagesLoading: false,
+    packagesDeleting: false,
+    selectedPackages: new Set(),
+    pendingPackageDelete: [],
     dragDepth: 0
   };
 
@@ -131,6 +146,28 @@
       toast.classList.add('hide');
       setTimeout(() => toast.remove(), 240);
     }, ttl);
+  }
+
+  function readStorage(key) {
+    try {
+      return window.localStorage.getItem(key) || '';
+    } catch {
+      return '';
+    }
+  }
+
+  function writeStorage(key, value) {
+    try {
+      if (value) window.localStorage.setItem(key, value);
+      else window.localStorage.removeItem(key);
+    } catch { /* storage may be unavailable (private mode / quota) */ }
+  }
+
+  function restoreStoredSecrets() {
+    const token = readStorage(STORAGE_KEYS.token);
+    if (token) els.token.value = token;
+    const zipPassword = readStorage(STORAGE_KEYS.zipPassword);
+    if (zipPassword) els.zipPassword.value = zipPassword;
   }
 
   function legacyCopy(text) {
@@ -197,7 +234,7 @@
       els.access.value = state.config.defaultAccess;
     }
     if (state.config.hasEnvToken) {
-      els.tokenHint.textContent = '已检测到服务器环境变量 NPM_TOKEN；此处留空将自动使用它。Token 不会保存到历史记录。';
+      els.tokenHint.textContent = '已检测到服务器环境变量 NPM_TOKEN；此处留空将自动使用它。已填写内容会保存在当前浏览器本地，不会写入历史记录或日志。';
     }
   }
 
@@ -1224,6 +1261,9 @@
   function onJobTerminal(job) {
     updateSubmitState();
     loadHistory({ notifyError: false });
+    if (job.status === 'success' && !job.config?.dryRun && state.packagesLoaded) {
+      loadPackages({ quiet: true });
+    }
     if (state.notifiedJobs.has(job.id)) return;
     state.notifiedJobs.add(job.id);
     if (job.status === 'success') {
@@ -1241,6 +1281,240 @@
     if (isTerminal(job.status)) {
       stopJobTransport();
       onJobTerminal(job);
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Package admin                                                       */
+  /* ------------------------------------------------------------------ */
+
+  function packageRegistry() {
+    return els.registry.value.trim() || state.config.defaultRegistry;
+  }
+
+  function packageToken() {
+    return els.token.value.trim();
+  }
+
+  function updatePackagesSelectionUI() {
+    const total = state.packages.length;
+    const selected = state.selectedPackages.size;
+    const busy = state.packagesLoading || state.packagesDeleting;
+    els.deleteSelectedPackagesBtn.disabled = selected === 0 || busy;
+    els.deleteSelectedPackagesBtn.textContent = state.packagesDeleting
+      ? '删除中…'
+      : selected ? `删除所选（${selected}）` : '删除所选';
+    els.packagesSelectAll.disabled = total === 0 || busy;
+    els.packagesSelectAll.checked = total > 0 && selected === total;
+    els.packagesSelectAll.indeterminate = selected > 0 && selected < total;
+  }
+
+  function renderPackages() {
+    const items = state.packages;
+    els.packagesCount.textContent = `${items.length} 个包`;
+    els.packagesEmpty.hidden = items.length > 0;
+    els.packagesTableWrap.hidden = items.length === 0;
+    if (state.packagesUsername) {
+      els.packagesAccount.hidden = false;
+      els.packagesAccount.textContent = `账号：${state.packagesUsername} · Registry：${packageRegistry()}`;
+    } else {
+      els.packagesAccount.hidden = true;
+    }
+    els.packagesBody.replaceChildren();
+    const names = new Set(items.map((item) => item.name));
+    for (const name of [...state.selectedPackages]) {
+      if (!names.has(name)) state.selectedPackages.delete(name);
+    }
+    if (items.length) {
+      const fragment = document.createDocumentFragment();
+      for (const item of items) {
+        const tr = make('tr');
+        tr.dataset.packageName = item.name;
+
+        const tdCheck = make('td', 'col-check');
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.checked = state.selectedPackages.has(item.name);
+        checkbox.setAttribute('aria-label', `选择 ${item.name}`);
+        checkbox.addEventListener('change', () => {
+          if (checkbox.checked) state.selectedPackages.add(item.name);
+          else state.selectedPackages.delete(item.name);
+          updatePackagesSelectionUI();
+        });
+        tdCheck.appendChild(checkbox);
+        tr.appendChild(tdCheck);
+
+        const tdName = make('td');
+        const pkg = make('div', 'hist-pkg');
+        const strong = make('strong', '', item.name);
+        strong.title = item.name;
+        pkg.append(strong, make('span', '', item.publisher ? `by ${item.publisher}` : ''));
+        tdName.appendChild(pkg);
+        tr.appendChild(tdName);
+
+        const tdVersion = make('td');
+        tdVersion.appendChild(make('span', '', item.version || '—'));
+        tr.appendChild(tdVersion);
+
+        const tdDesc = make('td');
+        const desc = make('div', 'package-desc', item.description || '—');
+        desc.title = item.description || '';
+        tdDesc.appendChild(desc);
+        tr.appendChild(tdDesc);
+
+        const tdDate = make('td');
+        tdDate.appendChild(make('span', 'hist-time', item.date ? formatDateTime(item.date) : '—'));
+        tr.appendChild(tdDate);
+
+        fragment.appendChild(tr);
+      }
+      els.packagesBody.appendChild(fragment);
+    }
+    updatePackagesSelectionUI();
+  }
+
+  async function loadPackages({ quiet = false } = {}) {
+    if (state.packagesLoading || state.packagesDeleting) return;
+    state.packagesLoading = true;
+    els.loadPackagesBtn.disabled = true;
+    els.loadPackagesBtn.setAttribute('aria-busy', 'true');
+    updatePackagesSelectionUI();
+    try {
+      const response = await fetch('/api/packages/list', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ registry: packageRegistry(), token: packageToken() })
+      });
+      let data = null;
+      try { data = await response.json(); } catch { /* handled below */ }
+      if (!response.ok) throw new Error((data && data.error) || `加载失败（HTTP ${response.status}）`);
+      state.packages = Array.isArray(data && data.items) ? data.items : [];
+      state.packagesUsername = data && typeof data.username === 'string' ? data.username : '';
+      state.packagesLoaded = true;
+      state.selectedPackages.clear();
+      renderPackages();
+      if (!quiet) showToast(`已加载 ${state.packages.length} 个包`, 'success', 2600);
+    } catch (error) {
+      showToast(`加载包列表失败：${error.message || '网络错误'}`, 'error', 5400);
+    } finally {
+      state.packagesLoading = false;
+      els.loadPackagesBtn.disabled = false;
+      els.loadPackagesBtn.removeAttribute('aria-busy');
+      updatePackagesSelectionUI();
+    }
+  }
+
+  function requestDeletePackages() {
+    const names = state.packages
+      .filter((item) => state.selectedPackages.has(item.name))
+      .map((item) => item.name);
+    if (!names.length) return;
+    state.pendingPackageDelete = names;
+    els.packageDeleteMessage.textContent = `将从 ${packageRegistry()} 永久删除（unpublish）以下 ${names.length} 个包及其全部版本，此操作不可撤销：${names.join('、')}`;
+    els.packageDeleteOtp.value = '';
+    if (!els.packageDeleteDialog.open) els.packageDeleteDialog.showModal();
+  }
+
+  function showPackageAuth(url) {
+    if (!url) return;
+    els.packageAuthBox.hidden = false;
+    els.packageAuthLink.href = url;
+    els.packageAuthBox.dataset.authUrl = url;
+  }
+
+  function hidePackageAuth() {
+    els.packageAuthBox.hidden = true;
+    els.packageAuthLink.removeAttribute('href');
+    delete els.packageAuthBox.dataset.authUrl;
+  }
+
+  function wait(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  async function runPackageDeleteTask(name, otp) {
+    const response = await fetch('/api/packages/delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ registry: packageRegistry(), token: packageToken(), name, otp })
+    });
+    let data = null;
+    try { data = await response.json(); } catch { /* handled below */ }
+    if (!response.ok) throw new Error((data && data.error) || `删除失败（HTTP ${response.status}）`);
+    let task = data && data.task;
+    const taskId = data && data.taskId;
+    if (!task || !taskId) throw new Error('服务器返回了意外的响应');
+    let authShown = false;
+    while (task.status === 'running' || task.status === 'auth') {
+      if (task.status === 'auth' && task.authUrl) {
+        showPackageAuth(task.authUrl);
+        if (!authShown) {
+          authShown = true;
+          showToast('等待 npm 身份验证：请在浏览器中用 Passkey 完成验证。', 'info', 4200);
+        }
+      }
+      await wait(800);
+      const poll = await fetch(`/api/packages/delete/${encodeURIComponent(taskId)}`, {
+        cache: 'no-store',
+        headers: { Accept: 'application/json' }
+      });
+      let pollData = null;
+      try { pollData = await poll.json(); } catch { /* handled below */ }
+      if (!poll.ok) throw new Error((pollData && pollData.error) || `查询删除状态失败（HTTP ${poll.status}）`);
+      task = pollData && pollData.task;
+      if (!task) throw new Error('删除任务状态丢失');
+    }
+    hidePackageAuth();
+    return task;
+  }
+
+  async function confirmDeletePackages() {
+    if (state.packagesDeleting) return;
+    const names = state.pendingPackageDelete;
+    if (!names.length) return;
+    const otp = els.packageDeleteOtp.value.trim();
+    if (els.packageDeleteDialog.open) els.packageDeleteDialog.close();
+    state.packagesDeleting = true;
+    els.packageDeleteOkBtn.disabled = true;
+    els.packageDeleteCancelBtn.disabled = true;
+    els.packageDeleteOkBtn.textContent = '删除中…';
+    updatePackagesSelectionUI();
+    const succeeded = [];
+    const failed = [];
+    try {
+      for (const name of names) {
+        try {
+          const task = await runPackageDeleteTask(name, otp);
+          if (task.status === 'success') {
+            succeeded.push(name);
+            state.selectedPackages.delete(name);
+            state.packages = state.packages.filter((item) => item.name !== name);
+            renderPackages();
+          } else {
+            failed.push({ name, message: task.error || '删除失败' });
+          }
+        } catch (error) {
+          failed.push({ name, message: error.message || '删除失败' });
+        }
+      }
+      hidePackageAuth();
+      renderPackages();
+      if (succeeded.length) {
+        const shown = succeeded.length <= 3 ? `：${succeeded.join('、')}` : '';
+        showToast(`已删除 ${succeeded.length} 个包${shown}`, 'success', 4200);
+      }
+      if (failed.length) {
+        const shown = failed.slice(0, 2).map((item) => `${item.name}（${item.message}）`).join('；');
+        showToast(`${failed.length} 个包删除失败：${shown}${failed.length > 2 ? ' 等' : ''}`, 'error', 6800);
+      }
+    } finally {
+      hidePackageAuth();
+      state.packagesDeleting = false;
+      els.packageDeleteOkBtn.disabled = false;
+      els.packageDeleteCancelBtn.disabled = false;
+      els.packageDeleteOkBtn.textContent = '确认删除';
+      state.pendingPackageDelete = [];
+      updatePackagesSelectionUI();
     }
   }
 
@@ -1437,7 +1711,10 @@
       state.fieldsTouched.add('access');
       clearFieldError(els.access);
     });
-    els.token.addEventListener('input', () => clearFieldError(els.token));
+    els.token.addEventListener('input', () => {
+      clearFieldError(els.token);
+      writeStorage(STORAGE_KEYS.token, els.token.value.trim());
+    });
     els.otp.addEventListener('input', () => clearFieldError(els.otp));
     els.copyAuthLinkBtn.addEventListener('click', () => {
       const url = state.activeJob && state.activeJob.auth && state.activeJob.auth.state === 'pending'
@@ -1541,12 +1818,14 @@
     els.zipPassword.addEventListener('input', () => {
       clearFieldError(els.zipPassword);
       updateStrength();
+      writeStorage(STORAGE_KEYS.zipPassword, els.zipPassword.value);
     });
     els.toggleZipPasswordBtn.addEventListener('click', () => {
       setInputVisibility(els.zipPassword, els.toggleZipPasswordBtn, els.zipPassword.type === 'password', '解压密码');
     });
     els.generatePasswordBtn.addEventListener('click', () => {
       els.zipPassword.value = generateClientPassword(24);
+      writeStorage(STORAGE_KEYS.zipPassword, els.zipPassword.value);
       setInputVisibility(els.zipPassword, els.toggleZipPasswordBtn, true, '解压密码');
       clearFieldError(els.zipPassword);
       updateStrength();
@@ -1604,12 +1883,52 @@
       if (event.target === els.helpDialog) els.helpDialog.close();
     });
 
+    // Package admin.
+    els.loadPackagesBtn.addEventListener('click', () => loadPackages());
+    els.packagesSelectAll.addEventListener('change', () => {
+      if (els.packagesSelectAll.checked) {
+        for (const item of state.packages) state.selectedPackages.add(item.name);
+      } else {
+        state.selectedPackages.clear();
+      }
+      renderPackages();
+    });
+    els.deleteSelectedPackagesBtn.addEventListener('click', requestDeletePackages);
+    els.packageDeleteOkBtn.addEventListener('click', confirmDeletePackages);
+    els.copyPackageAuthLinkBtn.addEventListener('click', () => {
+      const url = els.packageAuthBox.dataset.authUrl || '';
+      if (url) copyText(url, 'npm 验证链接已复制');
+    });
+    els.packageDeleteCancelBtn.addEventListener('click', () => {
+      if (!state.packagesDeleting && els.packageDeleteDialog.open) els.packageDeleteDialog.close();
+    });
+    els.packageDeleteDialog.addEventListener('cancel', (event) => {
+      if (state.packagesDeleting) event.preventDefault();
+    });
+    els.packageDeleteDialog.addEventListener('click', (event) => {
+      if (event.target === els.packageDeleteDialog && !state.packagesDeleting) els.packageDeleteDialog.close();
+    });
+    els.packageDeleteDialog.addEventListener('close', () => {
+      if (!state.packagesDeleting) state.pendingPackageDelete = [];
+    });
+
     // Navigation highlight.
     let navTicking = false;
     const updateNav = () => {
-      const historyRect = els.history.getBoundingClientRect();
+      const sections = [
+        { key: 'publisher', el: els.publisher },
+        { key: 'history', el: els.history },
+        { key: 'packages', el: els.packages }
+      ];
       const nearBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 16;
-      const active = nearBottom || historyRect.top < window.innerHeight * 0.42 ? 'history' : 'publisher';
+      let active = 'publisher';
+      if (nearBottom) {
+        active = 'packages';
+      } else {
+        for (const section of sections) {
+          if (section.el.getBoundingClientRect().top < window.innerHeight * 0.42) active = section.key;
+        }
+      }
       for (const link of document.querySelectorAll('.nav-link')) {
         link.classList.toggle('active', link.dataset.nav === active);
       }
@@ -1677,12 +1996,15 @@
 
   async function init() {
     bindEvents();
+    restoreStoredSecrets();
     updateAuthUI();
     updateZipUI();
     updateArchivePreview();
     updateStrength();
     updateFilesUI();
     updateSubmitState();
+    updatePackagesSelectionUI();
+    hidePackageAuth();
     await Promise.all([
       loadServerInfo(),
       loadHistory({ notifyError: false })

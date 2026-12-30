@@ -13,10 +13,11 @@
 - **发布前预检**：先执行 `npm pack --dry-run --json` 检查最终包内容与体积，再执行 `npm publish --json --ignore-scripts`。
 - **Dry Run**：只打包并执行 `npm publish --dry-run`，不会上传到 Registry。
 - **双重验证（扫码 / 指纹 / Passkey 或验证器动态码）**：默认走浏览器验证，**无需验证码**——发布遇到 npm 挑战时点击控制台的「打开 npm 验证页面」，用指纹、面容、设备 PIN、Passkey 或手机扫码完成验证即自动继续。只有使用验证器 App 时，才切换到「验证器动态码」填写 6 位 TOTP。
-- **实时进度**：SSE 推送 6 个阶段（校验、归档、加密、清单、预检、发布）的进度、日志与耗时。
+- **实时进度**：SSE 推送 7 个阶段（校验、归档、加密、清单、预检、发布、确认生效）的进度、日志与耗时；发布完成后会自动轮询 Registry 确认目标版本真正可查询，确认后才会标记为发布成功。
 - **结果可下载**：发布成功后可在页面下载 ZIP、复制解压密码、复制 `npm install` 命令。
 - **发布记录**：持久化保存历史；支持删除记录及对应归档文件。
-- **凭据保护**：不持久化 Token、动态验证码（OTP）与 ZIP 密码；不写入历史、日志或归档。Token 只在发布阶段写入任务隔离目录的临时 `.npmrc`，任务结束后随工作目录一并删除；日志自动脱敏。npm 返回的浏览器验证链接也只保存在当前任务内存中，任务结束即清除。
+- **包管理（unpublish）**：使用当前 NPM Token 查询账号名下的包，可勾选并删除（unpublish）整个包及其全部版本；删除前需二次确认。删除支持浏览器 Passkey 验证（Windows Hello / 指纹 / 面容 / 扫码，自动弹出 npm 验证页面）以及验证器动态码。注意：npm 不允许开启「绕过双重验证（bypass 2FA）」的 Granular Access Token 执行 unpublish，需使用未开启 bypass 2FA 的 Token 才能触发 Passkey / 动态码验证。
+- **凭据保护**：不将 Token、动态验证码（OTP）与 ZIP 密码写入服务端历史、日志或归档；页面中填写的 NPM Token 与 ZIP 自定义密码会自动保存在当前浏览器本地（`localStorage`），便于下次打开自动填充，清空输入即同步移除。Token 只在发布阶段写入任务隔离目录的临时 `.npmrc`，任务结束后随工作目录一并删除；日志自动脱敏。npm 返回的浏览器验证链接也只保存在当前任务内存中，任务结束即清除。
 
 ## 环境要求
 
@@ -66,6 +67,8 @@ npm run start:env
 | `MAX_TOTAL_SIZE_MB` | `300` | 单次上传总大小上限（1–4096）；文件数量不限 |
 | `PACK_TIMEOUT_MS` | `120000` | `npm pack` 超时（1000–1800000 毫秒） |
 | `PUBLISH_TIMEOUT_MS` | `180000` | `npm publish` 超时（1000–1800000 毫秒） |
+| `VERIFY_TIMEOUT_MS` | `120000` | 发布后轮询 Registry 确认版本生效的超时（1000–1800000 毫秒） |
+| `VERIFY_INTERVAL_MS` | `2000` | 发布后轮询 Registry 的间隔（100–60000 毫秒） |
 | `PUBLISH_CONCURRENCY` | `2` | 同时执行的任务数（1–8），其余任务排队 |
 | `HISTORY_LIMIT` | `50` | 持久化历史记录条数上限（1–500） |
 
@@ -105,7 +108,7 @@ npm run start:env
 - 使用 `archiver-zip-encrypted` 写入 **WinZip AES-256（AE-1）** 加密流，密码在压缩时直接参与加密，不会先生成明文 ZIP 再加密。
 - 加密 ZIP 下载后，请使用支持 WinZip AES 的解压工具（如 7-Zip、WinRAR、Bandizip 等）并输入发布结果中的密码。不同操作系统自带解压工具对 AES ZIP 的支持有差异；本项目自动化测试使用 `@zip.js/zip.js` 验证解密。
 - 密码区分大小写，支持中文、空格与常见符号。
-- **请及时保存随机密码**：ZIP 密码只存在于任务内存，不写入 `history.json`、日志或归档；服务重启或删除记录后无法从本工具取回密码。Token 仅在发布阶段临时写入隔离工作目录的 `.npmrc`，任务结束后立即删除。
+- **请及时保存随机密码**：随机生成的 ZIP 密码只存在于任务内存，不写入 `history.json`、日志或归档；服务重启或删除记录后无法从本工具取回密码。自定义 ZIP 密码与 NPM Token 仅保存在当前浏览器本地（`localStorage`），不会写入服务端历史、日志或归档。Token 仅在发布阶段临时写入隔离工作目录的 `.npmrc`，任务结束后立即删除。
 
 ### Token 与 Registry 说明
 
@@ -150,6 +153,9 @@ npm run start:env
 | `GET` | `/api/jobs/:id/download` | 下载任务的 ZIP 归档 |
 | `GET` | `/api/history` | 发布历史列表 |
 | `DELETE` | `/api/history/:id` | 删除历史记录与对应归档文件（进行中的任务返回 409） |
+| `POST` | `/api/packages/list` | 查询 Token 账号名下的包；JSON 字段 `registry`、`token`（留空使用 `NPM_TOKEN`）；返回 `{ username, items }` |
+| `POST` | `/api/packages/delete` | 启动删除（unpublish）整个包及全部版本的任务；JSON 字段 `registry`、`token`、`name`、可选 `otp`；返回 `202` 与 `{ taskId, task }`，需要 Passkey 验证时 `task.status` 为 `auth` 且带 `authUrl` |
+| `GET` | `/api/packages/delete/:taskId` | 查询删除任务状态；`status` 为 `running` / `auth` / `success` / `failed` |
 
 `config` JSON 字段：
 

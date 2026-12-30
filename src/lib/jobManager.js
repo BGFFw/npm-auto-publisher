@@ -12,6 +12,7 @@ import {
   NpmCommandError,
   packDryRun,
   publishPackage,
+  waitForPublishedVersion,
   writeNpmrc
 } from './npmPublisher.js';
 import { formatBytes, isUuid, redactSecrets } from './validation.js';
@@ -42,6 +43,12 @@ function buildSteps(config) {
       label: config.dryRun ? '发布预检（Dry Run）' : '发布到 npm',
       status: 'pending',
       detail: ''
+    },
+    {
+      id: 'verify',
+      label: '确认发布生效',
+      status: config.dryRun ? 'skipped' : 'pending',
+      detail: config.dryRun ? 'Dry Run 无需确认' : ''
     }
   ];
 }
@@ -488,11 +495,53 @@ export class JobManager {
       this._log(
         job,
         'success',
-        config.dryRun ? 'npm publish --dry-run 预检通过，未上传到 Registry' : 'npm publish 返回成功',
+        config.dryRun ? 'npm publish --dry-run 预检通过，未上传到 Registry' : 'npm publish 返回成功，等待 Registry 确认版本生效…',
         false
       );
-      this._finishStep(job, 'publish', config.dryRun ? '预检通过，未上传' : `已发布 · ${config.tag}`);
-      this._setProgress(job, 98);
+      this._finishStep(job, 'publish', config.dryRun ? '预检通过，未上传' : `已提交 · ${config.tag}`);
+      this._setProgress(job, 90);
+
+      let verified = false;
+      if (!config.dryRun) {
+        this._startStep(job, 'verify');
+        this._log(job, 'info', `正在向 ${config.registry} 确认 ${config.name}@${config.version} 是否已生效…`, false);
+        this._setProgress(job, 92);
+        const verification = await waitForPublishedVersion({
+          registry: config.registry,
+          name: config.name,
+          version: config.version,
+          token: job._token || '',
+          timeoutMs: this.config.verifyTimeoutMs,
+          intervalMs: this.config.verifyIntervalMs,
+          onAttempt: ({ attempt, status, error }) => {
+            const step = job.steps.find((item) => item.id === 'verify');
+            if (step) step.detail = `等待 Registry 生效 · 第 ${attempt} 次检查`;
+            if (attempt === 1 || attempt % 3 === 0) {
+              const detail = status ? `HTTP ${status}` : (error ? `网络暂不可达：${error}` : '版本尚未出现');
+              this._log(job, 'info', `Registry 尚未返回 ${config.name}@${config.version}（第 ${attempt} 次检查，${detail}），继续等待…`, false);
+            }
+            this._setProgress(job, Math.min(97, 92 + Math.min(attempt, 5)));
+          }
+        });
+        if (!verification.verified) {
+          const detail = verification.status
+            ? `最后一次响应 HTTP ${verification.status}`
+            : (verification.error ? `最后一次请求失败：${verification.error}` : '未查询到该版本');
+          throw new Error(
+            `npm publish 已返回成功，但在 ${Math.round(this.config.verifyTimeoutMs / 1000)} 秒内未在 Registry 查询到 ${config.name}@${config.version}（${detail}）。` +
+            '版本可能仍在校验中，请稍后手动确认，避免重复发布同一版本。'
+          );
+        }
+        verified = true;
+        this._log(
+          job,
+          'success',
+          `Registry 已确认 ${config.name}@${config.version} 生效（第 ${verification.attempts} 次检查，用时 ${Math.max(1, Math.round(verification.elapsedMs / 1000))} 秒）`,
+          false
+        );
+        this._finishStep(job, 'verify', `已生效 · 第 ${verification.attempts} 次检查`);
+        this._setProgress(job, 98);
+      }
 
       job.result = {
         name: config.name,
@@ -502,6 +551,7 @@ export class JobManager {
         access: config.access,
         dryRun: config.dryRun,
         published: !config.dryRun,
+        verified,
         fileCount: filePaths.length,
         packedSize: packInfo.size,
         unpackedSize: packInfo.unpackedSize,
