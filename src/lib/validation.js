@@ -170,6 +170,14 @@ export function generateRandomPassword(length = 24) {
   return chars.join('');
 }
 
+export function validateToken(raw) {
+  const token = typeof raw === 'string' ? raw.trim() : '';
+  if (token && (token.length > 4096 || /[\s\u0000-\u001f\u007f]/.test(token))) {
+    throw new HttpError(400, 'NPM Token 格式不正确，请检查是否包含空格或换行', 'INVALID_TOKEN');
+  }
+  return token;
+}
+
 export function validateOtp(raw) {
   if (raw === undefined || raw === null) return '';
   if (typeof raw !== 'string') {
@@ -236,11 +244,8 @@ export function buildPublishConfig(raw, { envToken = '', defaultRegistry, source
   const rawLicense = typeof raw.license === 'string' ? raw.license.trim() : '';
   const license = (rawLicense || manifestLicense || 'UNLICENSED').slice(0, 64);
 
-  let token = typeof raw.token === 'string' ? raw.token.trim() : '';
-  if (!token) token = String(envToken || '').trim();
-  if (token && (token.length > 4096 || /[\s\u0000-\u001f\u007f]/.test(token))) {
-    throw new HttpError(400, 'NPM Token 格式不正确，请检查是否包含空格或换行', 'INVALID_TOKEN');
-  }
+  let token = validateToken(raw.token);
+  if (!token) token = validateToken(envToken);
   const dryRun = Boolean(raw.dryRun);
   // Dry Run never talks to the registry and therefore never needs a 2FA code.
   const otp = dryRun ? '' : validateOtp(raw.otp);

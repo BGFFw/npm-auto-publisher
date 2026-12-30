@@ -413,6 +413,57 @@ export async function publishPackage({
   };
 }
 
+export async function unpublishPackageCli({
+  cwd,
+  name,
+  registry,
+  npmrcPath = null,
+  cacheDir,
+  env,
+  timeoutMs,
+  secrets = [],
+  otp = '',
+  onAuth = null
+}) {
+  const otpCode = typeof otp === 'string' ? otp.trim() : '';
+  const allSecrets = otpCode ? [...secrets, otpCode] : secrets;
+  const args = [
+    'unpublish',
+    name,
+    '--force',
+    '--registry', registry,
+    '--cache', cacheDir
+  ];
+  if (npmrcPath) args.push('--userconfig', npmrcPath);
+  if (otpCode) args.push(`--otp=${otpCode}`);
+
+  let bridge = null;
+  if (!otpCode) {
+    const npmCli = resolveNpmCli();
+    if (npmCli && supportsBrowserAuthBridge(npmCli)) {
+      bridge = {
+        npmCli,
+        marker: `__NPM_PUBLISHER_AUTH_${crypto.randomBytes(12).toString('hex')}__`,
+        onAuth: typeof onAuth === 'function' ? onAuth : null
+      };
+    }
+  }
+
+  const result = await runNpm(args, {
+    cwd,
+    env,
+    timeoutMs,
+    secrets: allSecrets,
+    bridge
+  });
+  if (result.timedOut || result.code !== 0) {
+    const error = new NpmCommandError('npm unpublish 执行失败', result);
+    error.otpSubmitted = Boolean(otpCode);
+    throw error;
+  }
+  return { stdout: result.stdout, stderr: result.stderr };
+}
+
 export function extractNpmErrorLines(error) {
   if (!(error instanceof NpmCommandError)) return [];
   const lines = meaningfulNpmLines(error.stderr, 24);
@@ -428,6 +479,9 @@ export function friendlyNpmError(error) {
   }
   if (/npm auth bridge could not locate/.test(text)) {
     return '当前 npm CLI 版本与自动浏览器验证不兼容；请在「双重验证方式」中选择「验证器动态码」并填写当前动态码后重试，或升级 npm';
+  }
+  if (/Granular access tokens that bypass two-factor authentication may not perform this action/i.test(text)) {
+    return '当前 Token 开启了「绕过双重验证（bypass 2FA）」，npm 不允许用它删除包（unpublish）。请改用未开启 bypass 2FA 的 Token，再通过浏览器 Passkey 验证后重试';
   }
   if (/NPM_PUBLISHER_OTP_REQUIRED/.test(text)) {
     return error?.otpSubmitted
